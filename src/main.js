@@ -94,8 +94,10 @@ function portfolioList() {
     const gain = hasCost ? value - invested : null;
     const initials = esc((item.symbol || item.name || "A").slice(0, 2));
     const gainPercent = hasCost && invested ? (gain / invested) * 100 : null;
-    const dateLabel = item.date ? `Compra em ${new Date(`${item.date}T12:00:00`).toLocaleDateString("pt-BR")}` : item.name || "";
-    return `<tr><td><div class="asset-cell"><span class="asset-icon ${esc(normalizedType(item.type).toLowerCase())}">${initials}</span><span><strong>${esc(item.symbol || item.name)}</strong><small>${esc(dateLabel)}</small></span></div></td><td><span class="type-pill">${esc(normalizedType(item.type))}</span></td><td>${number.format(Number(item.quantity) || 0)}</td><td>${hasCost ? money(item.cost) : '<span class="muted">Sem dado</span>'}</td><td>${Number(item.price) > 0 ? money(item.price) : '<span class="muted">Pendente</span>'}</td><td class="strong">${money(value)}</td><td>${gain === null ? '<span class="muted">—</span>' : `<span class="${gain >= 0 ? "positive" : "negative"}">${gain >= 0 ? "+" : "−"}${money(Math.abs(gain))}</span><small class="result-percent ${gain >= 0 ? "positive" : "negative"}">${gainPercent >= 0 ? "+" : ""}${gainPercent.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%</small>`}</td><td><div class="row-actions"><button class="icon-button" data-edit="${esc(item.id)}" aria-label="Editar ${esc(item.symbol)}">${icon("edit")}</button><button class="icon-button row-remove" data-remove="${esc(item.id)}" aria-label="Remover ${esc(item.symbol)}">×</button></div></td></tr>`;
+    const purchaseDates = (item.purchaseDates?.length ? item.purchaseDates : item.date ? [item.date] : []).map((date) => new Date(`${date}T12:00:00`).toLocaleDateString("pt-BR"));
+    const dateLabel = purchaseDates.length > 1 ? `${purchaseDates.length} compras · ${purchaseDates[0]} – ${purchaseDates.at(-1)}` : purchaseDates.length ? `Compra em ${purchaseDates[0]}` : item.name || "";
+    const dateTitle = purchaseDates.length > 1 ? `Datas de compra: ${purchaseDates.join(", ")}` : dateLabel;
+    return `<tr><td><div class="asset-cell"><span class="asset-icon ${esc(normalizedType(item.type).toLowerCase())}">${initials}</span><span><strong>${esc(item.symbol || item.name)}</strong><small title="${esc(dateTitle)}">${esc(dateLabel)}</small></span></div></td><td><span class="type-pill">${esc(normalizedType(item.type))}</span></td><td>${number.format(Number(item.quantity) || 0)}</td><td>${hasCost ? money(item.cost) : '<span class="muted">Sem dado</span>'}</td><td>${Number(item.price) > 0 ? money(item.price) : '<span class="muted">Pendente</span>'}</td><td class="strong">${money(value)}</td><td>${gain === null ? '<span class="muted">—</span>' : `<span class="${gain >= 0 ? "positive" : "negative"}">${gain >= 0 ? "+" : "−"}${money(Math.abs(gain))}</span><small class="result-percent ${gain >= 0 ? "positive" : "negative"}">${gainPercent >= 0 ? "+" : ""}${gainPercent.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%</small>`}</td><td><div class="row-actions"><button class="icon-button" data-edit="${esc(item.id)}" aria-label="Editar ${esc(item.symbol)}">${icon("edit")}</button><button class="icon-button row-remove" data-remove="${esc(item.id)}" aria-label="Remover ${esc(item.symbol)}">×</button></div></td></tr>`;
   }).join("")}</tbody></table>${items.length ? "" : `<div class="empty-inline"><div class="empty-mark">${icon("wallet")}</div><strong>Sua carteira começa aqui</strong><p>Importe a planilha ou adicione uma posição para visualizar o painel.</p><div class="empty-actions"><button class="button button-primary" data-import>${icon("upload")} Importar planilha</button><button class="button button-secondary" data-add>${icon("plus")} Adicionar ativo</button></div></div>`}</div><div class="table-footer"><span>Exibindo ${items.length} de ${holdings.length} ativos</span><button class="link-button" data-import>Importar planilha ${icon("arrow")}</button></div>`;
 }
 
@@ -181,6 +183,115 @@ function headerKey(value) {
   return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+function findColumn(headers, aliases) {
+  const exact = headers.findIndex((header) => aliases.includes(header));
+  return exact >= 0 ? exact : headers.findIndex((header) => aliases.some((alias) => header.includes(alias)));
+}
+
+function numberFromCell(value) {
+  if (typeof value === "number") return value;
+  let text = String(value ?? "").trim().replace(/[^\d,.-]/g, "");
+  if (!text) return NaN;
+  if (text.includes(",")) text = text.replace(/\./g, "").replace(",", ".");
+  return Number(text);
+}
+
+function classifyB3Asset(symbol, label = "") {
+  const normalized = headerKey(label);
+  if (normalized.includes("fii")) return "FII";
+  if (normalized.includes("bdr")) return "BDR";
+  if (normalized.includes("etf")) return "Ação";
+  if (/\d{2}$/.test(symbol) && !symbol.endsWith("31") && !symbol.endsWith("32")) return "FII";
+  if (symbol.endsWith("31") || symbol.endsWith("32")) return "BDR";
+  return "Ação";
+}
+
+function parseB3Transactions(workbook) {
+  const dateAliases = ["data", "datadonegocio", "datadonegociacao", "dataoperacao", "datamovimento", "datadaliquidacao"];
+  const symbolAliases = ["ticker", "ativo", "codigodenegociacao", "codigodoativo", "codigodeativo", "codigoativo", "nomeativo", "titulo"];
+  const quantityAliases = ["quantidade", "qtd", "qtde", "quantidadeexecutada"];
+  const operationAliases = ["operacao", "tipooperacao", "compraevenda", "natureza", "tipodetransacao", "tipodemovimentacao", "lado"];
+  const priceAliases = ["precounitario", "preconegociado", "precoexecutado", "puoperacao", "valorunitario", "preco"];
+  const valueAliases = ["valoroperacao", "valortotal", "financeiro", "valorliquido", "valor"];
+  let recognizedReport = false;
+  const transactions = [];
+
+  for (const sheetName of workbook.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: "", raw: true });
+    const sheetIsNegotiation = headerKey(sheetName).includes("negociacao");
+    for (let headerRow = 0; headerRow < Math.min(rows.length, 30); headerRow += 1) {
+      const headers = (rows[headerRow] || []).map(headerKey);
+      const dateIndex = findColumn(headers, dateAliases);
+      const symbolIndex = findColumn(headers, symbolAliases);
+      const quantityIndex = findColumn(headers, quantityAliases);
+      let operationIndex = findColumn(headers, operationAliases);
+      if (operationIndex < 0 && sheetIsNegotiation) operationIndex = findColumn(headers, ["tipo", "direcao"]);
+      const priceIndex = findColumn(headers, priceAliases);
+      const valueIndex = findColumn(headers, valueAliases);
+      const assetTypeIndex = findColumn(headers, ["classe", "tipodeativo", "produto"]);
+
+      if (dateIndex < 0 || symbolIndex < 0 || quantityIndex < 0 || operationIndex < 0 || (priceIndex < 0 && valueIndex < 0)) continue;
+      recognizedReport = true;
+      for (const row of rows.slice(headerRow + 1)) {
+        const rawSymbol = String(row[symbolIndex] ?? "").trim().toUpperCase();
+        const symbol = rawSymbol.split(/[\s–—]/)[0].replace(/\.SA$/, "");
+        const rawOperation = headerKey(row[operationIndex]);
+        const rawQuantity = numberFromCell(row[quantityIndex]);
+        const quantity = Math.abs(rawQuantity);
+        if (!symbol || !Number.isFinite(quantity) || quantity <= 0) continue;
+        const side = rawOperation.includes("compra") || ["c", "buy", "compraavista"].includes(rawOperation)
+          ? "buy"
+          : rawOperation.includes("venda") || ["v", "sell", "vendaavista"].includes(rawOperation)
+            ? "sell"
+            : rawQuantity < 0 ? "sell" : "";
+        if (!side) continue;
+        const rawPrice = priceIndex >= 0 ? numberFromCell(row[priceIndex]) : NaN;
+        const rawValue = valueIndex >= 0 ? Math.abs(numberFromCell(row[valueIndex])) : NaN;
+        const unitPrice = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : Number.isFinite(rawValue) && rawValue > 0 ? rawValue / quantity : NaN;
+        const date = formatDate(row[dateIndex]);
+        if (!date || !Number.isFinite(unitPrice) || unitPrice <= 0 || !/^[A-Z0-9.\-^]{1,16}$/.test(symbol)) continue;
+        transactions.push({ symbol, side, quantity, unitPrice, date, type: classifyB3Asset(symbol, row[assetTypeIndex]) });
+      }
+      break;
+    }
+  }
+
+  if (!recognizedReport) return { recognized: false, holdings: [] };
+  if (!transactions.length) return { recognized: true, holdings: [], error: "Encontrei um relatório de negociações, mas não consegui ler linhas com compra/venda, data, ativo, quantidade e preço." };
+
+  transactions.sort((a, b) => a.date.localeCompare(b.date) || (a.side === "buy" ? -1 : 1));
+  const positions = new Map();
+  for (const trade of transactions) {
+    const key = `${trade.symbol}|${trade.type}`;
+    const position = positions.get(key) || { symbol: trade.symbol, name: trade.symbol, type: trade.type, quantity: 0, totalCost: 0, price: 0, date: "", purchaseDates: [] };
+    if (trade.side === "buy") {
+      position.quantity += trade.quantity;
+      position.totalCost += trade.quantity * trade.unitPrice;
+      position.purchaseDates.push(trade.date);
+      if (!position.date) position.date = trade.date;
+    } else {
+      if (trade.quantity > position.quantity + 1e-8) {
+        return { recognized: true, holdings: [], error: `O relatório mostra venda de ${trade.symbol} sem todas as compras anteriores. Exporte o histórico desde a primeira compra para calcular a posição correta.` };
+      }
+      const averageCost = position.quantity > 0 ? position.totalCost / position.quantity : 0;
+      position.quantity -= trade.quantity;
+      position.totalCost -= averageCost * trade.quantity;
+      if (position.quantity < 1e-8) { position.quantity = 0; position.totalCost = 0; }
+    }
+    positions.set(key, position);
+  }
+
+  const imported = [...positions.values()].filter((position) => position.quantity > 1e-8).map((position) => ({
+    ...position,
+    id: crypto.randomUUID(),
+    cost: position.totalCost / position.quantity,
+    purchaseDates: [...new Set(position.purchaseDates)].sort(),
+    transactionCount: transactions.filter((trade) => trade.symbol === position.symbol).length,
+    totalCost: undefined,
+  }));
+  return { recognized: true, holdings: imported, transactionCount: transactions.length };
+}
+
 function parseSheetRows(rows) {
   if (!rows.length) return [];
   const headers = rows[0].map(headerKey);
@@ -215,7 +326,12 @@ function formatDate(value) {
     const parts = XLSX.SSF.parse_date_code(value);
     if (parts) return `${parts.y}-${String(parts.m).padStart(2, "0")}-${String(parts.d).padStart(2, "0")}`;
   }
-  return String(value).slice(0, 10);
+  const text = String(value).trim();
+  const brDate = text.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
+  if (brDate) return `${brDate[3]}-${String(brDate[2]).padStart(2, "0")}-${String(brDate[1]).padStart(2, "0")}`;
+  const isoDate = text.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoDate) return isoDate[1];
+  return "";
 }
 
 async function importFile(event) {
@@ -224,16 +340,25 @@ async function importFile(event) {
   try {
     const data = await file.arrayBuffer();
     const workbook = XLSX.read(data, { cellDates: true });
-    const sheetName = workbook.SheetNames.find((name) => headerKey(name) === "investimentos") || workbook.SheetNames[0];
-    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: "", raw: true });
-    const imported = parseSheetRows(rows);
-    if (!imported.length) throw new Error("Não encontrei posições com ativo e quantidade nesta planilha.");
-    const shouldReplace = holdings.length === 0 || window.confirm(`Foram encontrados ${imported.length} ativos. OK substitui a carteira atual; Cancelar adiciona à carteira existente.`);
+    const b3Report = parseB3Transactions(workbook);
+    let imported;
+    if (b3Report.recognized) {
+      if (b3Report.error) throw new Error(b3Report.error);
+      imported = b3Report.holdings;
+      if (!imported.length) throw new Error("O relatório não contém posições abertas após considerar as compras e vendas.");
+      if (holdings.length && !window.confirm(`O Excel da B3 contém ${imported.length} ativos e ${b3Report.transactionCount} negociações. OK substitui a carteira atual; Cancelar mantém a carteira sem importar.`)) return;
+    } else {
+      const sheetName = workbook.SheetNames.find((name) => headerKey(name) === "investimentos") || workbook.SheetNames[0];
+      const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: "", raw: true });
+      imported = parseSheetRows(rows);
+      if (!imported.length) throw new Error("Não encontrei posições com ativo e quantidade nesta planilha.");
+    }
+    const shouldReplace = b3Report.recognized || holdings.length === 0 || window.confirm(`Foram encontrados ${imported.length} ativos. OK substitui a carteira atual; Cancelar adiciona à carteira existente.`);
     holdings = shouldReplace ? imported : [...holdings, ...imported];
     saveHoldings();
     selectedFilter = "Todos";
     render();
-    showToast(`${imported.length} ativos importados. A planilha foi lida localmente.`);
+    showToast(b3Report.recognized ? `${imported.length} posições da B3 importadas de ${b3Report.transactionCount} negociações.` : `${imported.length} ativos importados. A planilha foi lida localmente.`);
   } catch (error) {
     showToast(error.message || "Não foi possível ler essa planilha.", true);
   } finally {
