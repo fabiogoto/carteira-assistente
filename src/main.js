@@ -44,9 +44,11 @@ function normalizedType(value = "") {
 
 function getMetrics() {
   const currentValue = holdings.reduce((sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.price) || 0), 0);
-  const pricedCost = holdings.reduce((sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.cost) || 0), 0);
-  const hasCost = holdings.some((item) => Number(item.cost) > 0);
-  const gain = currentValue - pricedCost;
+  const knownCostHoldings = holdings.filter((item) => Number(item.cost) > 0);
+  const pricedCost = knownCostHoldings.reduce((sum, item) => sum + (Number(item.quantity) || 0) * Number(item.cost), 0);
+  const pricedCurrentValue = knownCostHoldings.reduce((sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.price) || 0), 0);
+  const hasCost = knownCostHoldings.length > 0;
+  const gain = pricedCurrentValue - pricedCost;
   const gainPercent = pricedCost > 0 ? (gain / pricedCost) * 100 : null;
   return { currentValue, pricedCost, gain, gainPercent, hasCost };
 }
@@ -125,7 +127,7 @@ function render() {
   const dateLabel = now.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" }).toLocaleUpperCase("pt-BR");
   const line = historyLine();
   const lastUpdated = localStorage.getItem(`${STORAGE_KEY}-updated`);
-  app.innerHTML = `<div class="shell"><aside class="sidebar"><a class="brand" href="#" aria-label="Carteira início"><span class="brand-mark">${icon("chart")}</span><span>carteira<span class="brand-dot">.</span></span></a><div class="workspace-label">ESPAÇO PESSOAL</div><nav class="side-nav"><a class="nav-item active" href="#inicio">${icon("overview")}<span>Visão geral</span></a><a class="nav-item" href="#carteira">${icon("wallet")}<span>Meus ativos</span><span class="nav-count">${holdings.length}</span></a><a class="nav-item" href="#desempenho">${icon("chart")}<span>Desempenho</span></a></nav><div class="sidebar-bottom"><div class="plan-card"><span class="plan-icon">✦</span><strong>Sua carteira,<br/>em um só lugar</strong><p>Uma visão clara para acompanhar suas decisões.</p><a href="#privacidade">Como funciona ${icon("arrow")}</a></div><button class="profile-button"><span class="avatar">F</span><span class="profile-copy"><strong>Minha carteira</strong><small>Espaço pessoal</small></span>${icon("down")}</button></div></aside><main class="main" id="inicio"><header class="topbar"><button class="mobile-brand"><span class="brand-mark">${icon("chart")}</span> carteira<span class="brand-dot">.</span></button><div class="breadcrumb"><span>Carteira</span>${icon("arrow")}<strong>Visão geral</strong></div><div class="top-actions"><span class="updated-label"><i class="live-dot"></i>${lastUpdated ? `Atualizado ${new Date(lastUpdated).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "Seus dados neste dispositivo"}</span><button class="button button-secondary top-import" data-import>${icon("upload")}<span>Importar planilha</span></button><button class="button button-primary" data-add>${icon("plus")}<span>Novo ativo</span></button></div></header><section class="content"><div class="page-heading"><div><p class="eyebrow">${esc(dateLabel)}</p><h1>${greeting}<span class="heading-period">.</span></h1><p class="subtitle">Acompanhe sua carteira e veja como seus investimentos estão evoluindo.</p></div><span class="period-label">Patrimônio consolidado</span></div><div class="metrics-grid"><article class="metric-card primary-metric"><div class="metric-top"><span>Patrimônio atual</span><span class="metric-icon">${icon("wallet")}</span></div><strong class="metric-value">${money(metrics.currentValue)}</strong><div class="metric-meta"><span class="metric-caption">${holdings.length} ${holdings.length === 1 ? "ativo acompanhado" : "ativos acompanhados"}</span></div>${line ? `<div class="metric-sparkline" aria-hidden="true"><svg viewBox="0 0 320 52" preserveAspectRatio="none"><path d="${line}"/></svg></div><span class="spark-note">Histórico deste dispositivo</span>` : `<div class="history-hint">${icon("trend")} <span>${holdings.length ? "Atualize os preços para iniciar o histórico" : "Importe sua carteira para começar"}</span></div>`}</article><article class="metric-card"><div class="metric-top"><span>Total investido</span><span class="metric-icon pale-blue">${icon("chart")}</span></div><strong class="metric-value">${metrics.hasCost ? money(metrics.pricedCost) : "—"}</strong><div class="metric-meta"><span class="metric-caption">${metrics.hasCost ? "Com base nos preços de compra informados" : "Adicione preço de compra para calcular"}</span></div><div class="metric-footnote">${icon("trend")} <span>Base de custo</span></div></article><article class="metric-card"><div class="metric-top"><span>Resultado acumulado</span><span class="metric-icon ${metrics.gain >= 0 ? "pale-green" : "pale-red"}">${icon("arrow")}</span></div><strong class="metric-value ${metrics.hasCost ? (metrics.gain >= 0 ? "positive" : "negative") : ""}">${metrics.hasCost ? `${metrics.gain >= 0 ? "+" : "−"}${money(Math.abs(metrics.gain))}` : "—"}</strong><div class="metric-meta">${metrics.hasCost ? `<span class="${metrics.gain >= 0 ? "positive" : "negative"}">${metrics.gain >= 0 ? "+" : ""}${resultPct.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%</span><span class="metric-caption">sobre o valor de compra</span>` : `<span class="metric-caption">Disponível após informar custos de compra</span>`}</div><div class="metric-footnote">${icon("trend")} <span>Resultado não inclui proventos</span></div></article></div><div class="section-heading" id="carteira"><div><div class="section-title-row"><h2>Meus ativos</h2><span class="count-badge">${holdings.length}</span></div><p>Posições e cotações da sua carteira</p></div><div class="section-actions"><button class="button button-secondary refresh-button" data-refresh>${icon("refresh")} Atualizar preços</button><button class="button button-primary add-small" data-add>${icon("plus")} Adicionar ativo</button></div></div>${quoteStatus ? `<div class="notice ${quoteStatus.includes("atualizadas") ? "notice-success" : ""}">${esc(quoteStatus)}</div>` : ""}<div class="filter-row">${["Todos", ...new Set(holdings.map((item) => normalizedType(item.type)))].map((type) => `<button class="filter-chip ${selectedFilter === type ? "selected" : ""}" data-filter="${esc(type)}">${esc(type)}${type === "Todos" ? ` <span>${holdings.length}</span>` : ""}</button>`).join("")}<button class="filter-more">Filtros ${icon("down")}</button></div><div class="panel holdings-panel">${portfolioList()}</div><div class="lower-grid"><section class="panel allocation-panel"><div class="panel-heading"><div><h2>Alocação por classe</h2><p>Distribuição do patrimônio atual</p></div><button class="icon-button" aria-label="Mais opções">${icon("more")}</button></div>${allocation()}</section><section class="panel insight-panel" id="desempenho"><div class="panel-heading"><div><h2>Desempenho</h2><p>Uma leitura transparente da sua carteira</p></div><span class="insight-symbol">${icon("trend")}</span></div><div class="insight-content"><div class="insight-line"><span>Posições com preço de compra</span><strong>${holdings.filter((item) => Number(item.cost) > 0).length} de ${holdings.length}</strong></div><div class="progress-track"><span style="width:${holdings.length ? (holdings.filter((item) => Number(item.cost) > 0).length / holdings.length) * 100 : 0}%"></span></div><p>O resultado compara preço médio informado com a cotação atual. Ativos sem histórico de compra ficam fora desse cálculo.</p><div class="insight-divider"></div><div class="source-note"><span>${icon("settings")}</span><div><strong>Dados sob seu controle</strong><small>Carteira salva somente neste navegador.</small></div></div></div></section></div><footer class="footer" id="privacidade"><span>Dados indicativos. Não constituem recomendação de investimento.</span><span>Privacidade por padrão <i>·</i> seus dados ficam no dispositivo</span></footer></section></main><input type="file" id="file-input" accept=".xlsx,.xls,.csv" hidden/><dialog id="asset-dialog" class="asset-dialog"><form method="dialog" class="dialog-close-row"><button class="icon-button" aria-label="Fechar">×</button></form><div class="dialog-heading"><span class="dialog-badge">${icon("plus")}</span><p class="eyebrow">SUA CARTEIRA</p><h2>Adicionar posição</h2><p>Preencha os dados do ativo para acompanhar o valor e o desempenho.</p></div><form id="asset-form" class="asset-form"><label>Ativo ou ticker<input name="symbol" placeholder="Ex.: PETR4" required maxlength="20" /></label><label>Classe<select name="type"><option>Ação</option><option>FII</option><option>Exterior</option><option>Cripto</option><option>Tesouro</option><option>BDR</option></select></label><div class="form-two"><label>Quantidade<input name="quantity" type="number" min="0.000001" step="any" placeholder="0" required /></label><label>Preço atual (R$)<input name="price" type="number" min="0" step="any" placeholder="Opcional" /></label></div><div class="form-two"><label>Preço de compra (R$)<input name="cost" type="number" min="0" step="any" placeholder="Opcional" /></label><label>Data da compra<input name="date" type="date" /></label></div><div class="dialog-actions"><button type="button" class="button button-secondary" data-close>Cancelar</button><button class="button button-primary" type="submit">Salvar posição</button></div></form></dialog><div class="toast" role="status" aria-live="polite"></div></div>`;
+  app.innerHTML = `<div class="shell"><aside class="sidebar"><a class="brand" href="#" aria-label="Carteira início"><span class="brand-mark">${icon("chart")}</span><span>carteira<span class="brand-dot">.</span></span></a><div class="workspace-label">ESPAÇO PESSOAL</div><nav class="side-nav"><a class="nav-item active" href="#inicio">${icon("overview")}<span>Visão geral</span></a><a class="nav-item" href="#carteira">${icon("wallet")}<span>Meus ativos</span><span class="nav-count">${holdings.length}</span></a><a class="nav-item" href="#desempenho">${icon("chart")}<span>Desempenho</span></a></nav><div class="sidebar-bottom"><div class="plan-card"><span class="plan-icon">✦</span><strong>Sua carteira,<br/>em um só lugar</strong><p>Uma visão clara para acompanhar suas decisões.</p><a href="#privacidade">Como funciona ${icon("arrow")}</a></div><button class="profile-button"><span class="avatar">F</span><span class="profile-copy"><strong>Minha carteira</strong><small>Espaço pessoal</small></span>${icon("down")}</button></div></aside><main class="main" id="inicio"><header class="topbar"><button class="mobile-brand"><span class="brand-mark">${icon("chart")}</span> carteira<span class="brand-dot">.</span></button><div class="breadcrumb"><span>Carteira</span>${icon("arrow")}<strong>Visão geral</strong></div><div class="top-actions"><span class="updated-label"><i class="live-dot"></i>${lastUpdated ? `Atualizado ${new Date(lastUpdated).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "Seus dados neste dispositivo"}</span><button class="button button-secondary top-import" data-import>${icon("upload")}<span>Importar arquivos</span></button><button class="button button-primary" data-add>${icon("plus")}<span>Novo ativo</span></button></div></header><section class="content"><div class="page-heading"><div><p class="eyebrow">${esc(dateLabel)}</p><h1>${greeting}<span class="heading-period">.</span></h1><p class="subtitle">Acompanhe sua carteira e veja como seus investimentos estão evoluindo.</p></div><span class="period-label">Patrimônio consolidado</span></div><div class="metrics-grid"><article class="metric-card primary-metric"><div class="metric-top"><span>Patrimônio atual</span><span class="metric-icon">${icon("wallet")}</span></div><strong class="metric-value">${money(metrics.currentValue)}</strong><div class="metric-meta"><span class="metric-caption">${holdings.length} ${holdings.length === 1 ? "ativo acompanhado" : "ativos acompanhados"}</span></div>${line ? `<div class="metric-sparkline" aria-hidden="true"><svg viewBox="0 0 320 52" preserveAspectRatio="none"><path d="${line}"/></svg></div><span class="spark-note">Histórico deste dispositivo</span>` : `<div class="history-hint">${icon("trend")} <span>${holdings.length ? "Atualize os preços para iniciar o histórico" : "Importe sua carteira para começar"}</span></div>`}</article><article class="metric-card"><div class="metric-top"><span>Total investido</span><span class="metric-icon pale-blue">${icon("chart")}</span></div><strong class="metric-value">${metrics.hasCost ? money(metrics.pricedCost) : "—"}</strong><div class="metric-meta"><span class="metric-caption">${metrics.hasCost ? "Com base nos preços de compra informados" : "Adicione preço de compra para calcular"}</span></div><div class="metric-footnote">${icon("trend")} <span>Base de custo</span></div></article><article class="metric-card"><div class="metric-top"><span>Resultado acumulado</span><span class="metric-icon ${metrics.gain >= 0 ? "pale-green" : "pale-red"}">${icon("arrow")}</span></div><strong class="metric-value ${metrics.hasCost ? (metrics.gain >= 0 ? "positive" : "negative") : ""}">${metrics.hasCost ? `${metrics.gain >= 0 ? "+" : "−"}${money(Math.abs(metrics.gain))}` : "—"}</strong><div class="metric-meta">${metrics.hasCost ? `<span class="${metrics.gain >= 0 ? "positive" : "negative"}">${metrics.gain >= 0 ? "+" : ""}${resultPct.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%</span><span class="metric-caption">sobre o custo das posições conciliadas</span>` : `<span class="metric-caption">Disponível após informar custos de compra</span>`}</div><div class="metric-footnote">${icon("trend")} <span>Resultado não inclui proventos</span></div></article></div><div class="section-heading" id="carteira"><div><div class="section-title-row"><h2>Meus ativos</h2><span class="count-badge">${holdings.length}</span></div><p>Posições e cotações da sua carteira</p></div><div class="section-actions"><button class="button button-secondary refresh-button" data-refresh>${icon("refresh")} Atualizar preços</button><button class="button button-primary add-small" data-add>${icon("plus")} Adicionar ativo</button></div></div>${quoteStatus ? `<div class="notice ${quoteStatus.includes("atualizadas") ? "notice-success" : ""}">${esc(quoteStatus)}</div>` : ""}<div class="filter-row">${["Todos", ...new Set(holdings.map((item) => normalizedType(item.type)))].map((type) => `<button class="filter-chip ${selectedFilter === type ? "selected" : ""}" data-filter="${esc(type)}">${esc(type)}${type === "Todos" ? ` <span>${holdings.length}</span>` : ""}</button>`).join("")}<button class="filter-more">Filtros ${icon("down")}</button></div><div class="panel holdings-panel">${portfolioList()}</div><div class="lower-grid"><section class="panel allocation-panel"><div class="panel-heading"><div><h2>Alocação por classe</h2><p>Distribuição do patrimônio atual</p></div><button class="icon-button" aria-label="Mais opções">${icon("more")}</button></div>${allocation()}</section><section class="panel insight-panel" id="desempenho"><div class="panel-heading"><div><h2>Desempenho</h2><p>Uma leitura transparente da sua carteira</p></div><span class="insight-symbol">${icon("trend")}</span></div><div class="insight-content"><div class="insight-line"><span>Posições com preço de compra</span><strong>${holdings.filter((item) => Number(item.cost) > 0).length} de ${holdings.length}</strong></div><div class="progress-track"><span style="width:${holdings.length ? (holdings.filter((item) => Number(item.cost) > 0).length / holdings.length) * 100 : 0}%"></span></div><p>O resultado compara preço médio informado com a cotação atual. Ativos sem histórico de compra ficam fora desse cálculo.</p><div class="insight-divider"></div><div class="source-note"><span>${icon("settings")}</span><div><strong>Dados sob seu controle</strong><small>Carteira salva somente neste navegador.</small></div></div></div></section></div><footer class="footer" id="privacidade"><span>Dados indicativos. Não constituem recomendação de investimento.</span><span>Privacidade por padrão <i>·</i> seus dados ficam no dispositivo</span></footer></section></main><input type="file" id="file-input" accept=".xlsx,.xls,.csv" multiple hidden/><dialog id="asset-dialog" class="asset-dialog"><form method="dialog" class="dialog-close-row"><button class="icon-button" aria-label="Fechar">×</button></form><div class="dialog-heading"><span class="dialog-badge">${icon("plus")}</span><p class="eyebrow">SUA CARTEIRA</p><h2>Adicionar posição</h2><p>Preencha os dados do ativo para acompanhar o valor e o desempenho.</p></div><form id="asset-form" class="asset-form"><label>Ativo ou ticker<input name="symbol" placeholder="Ex.: PETR4" required maxlength="20" /></label><label>Classe<select name="type"><option>Ação</option><option>FII</option><option>Exterior</option><option>Cripto</option><option>Tesouro</option><option>BDR</option></select></label><div class="form-two"><label>Quantidade<input name="quantity" type="number" min="0.000001" step="any" placeholder="0" required /></label><label>Preço atual (R$)<input name="price" type="number" min="0" step="any" placeholder="Opcional" /></label></div><div class="form-two"><label>Preço de compra (R$)<input name="cost" type="number" min="0" step="any" placeholder="Opcional" /></label><label>Data da compra<input name="date" type="date" /></label></div><div class="dialog-actions"><button type="button" class="button button-secondary" data-close>Cancelar</button><button class="button button-primary" type="submit">Salvar posição</button></div></form></dialog><div class="toast" role="status" aria-live="polite"></div></div>`;
   bindEvents();
 }
 
@@ -206,7 +208,7 @@ function classifyB3Asset(symbol, label = "") {
   return "Ação";
 }
 
-function parseB3Transactions(workbook) {
+function parseB3Transactions(workbook, { allowIncompleteHistory = false } = {}) {
   const dateAliases = ["data", "datadonegocio", "datadonegociacao", "dataoperacao", "datamovimento", "datadaliquidacao"];
   const symbolAliases = ["ticker", "ativo", "codigodenegociacao", "codigodoativo", "codigodeativo", "codigoativo", "nomeativo", "titulo"];
   const quantityAliases = ["quantidade", "qtd", "qtde", "quantidadeexecutada"];
@@ -259,37 +261,117 @@ function parseB3Transactions(workbook) {
   if (!recognizedReport) return { recognized: false, holdings: [] };
   if (!transactions.length) return { recognized: true, holdings: [], error: "Encontrei um relatório de negociações, mas não consegui ler linhas com compra/venda, data, ativo, quantidade e preço." };
 
-  transactions.sort((a, b) => a.date.localeCompare(b.date) || (a.side === "buy" ? -1 : 1));
+  transactions.sort((a, b) => a.date.localeCompare(b.date) || (a.side === b.side ? 0 : a.side === "buy" ? -1 : 1));
   const positions = new Map();
   for (const trade of transactions) {
-    const key = `${trade.symbol}|${trade.type}`;
-    const position = positions.get(key) || { symbol: trade.symbol, name: trade.symbol, type: trade.type, quantity: 0, totalCost: 0, price: 0, date: "", purchaseDates: [] };
+    const key = trade.symbol;
+    const position = positions.get(key) || { symbol: trade.symbol, name: trade.symbol, type: trade.type, quantity: 0, totalCost: 0, price: 0, date: "", purchaseDates: [], historyComplete: true };
     if (trade.side === "buy") {
       position.quantity += trade.quantity;
-      position.totalCost += trade.quantity * trade.unitPrice;
-      position.purchaseDates.push(trade.date);
-      if (!position.date) position.date = trade.date;
+      if (position.historyComplete) {
+        position.totalCost += trade.quantity * trade.unitPrice;
+        position.purchaseDates.push(trade.date);
+        if (!position.date) position.date = trade.date;
+      }
     } else {
       if (trade.quantity > position.quantity + 1e-8) {
-        return { recognized: true, holdings: [], error: `O relatório mostra venda de ${trade.symbol} sem todas as compras anteriores. Exporte o histórico desde a primeira compra para calcular a posição correta.` };
+        if (!allowIncompleteHistory) return { recognized: true, holdings: [], error: `O relatório tem vendas anteriores às compras registradas. Selecione também o Excel de Posição da B3 para usar as quantidades atuais e evitar saldos incorretos.` };
+        position.historyComplete = false;
+        position.totalCost = 0;
+        position.purchaseDates = [];
+        position.date = "";
       }
-      const averageCost = position.quantity > 0 ? position.totalCost / position.quantity : 0;
+      const averageCost = position.historyComplete && position.quantity > 0 ? position.totalCost / position.quantity : 0;
       position.quantity -= trade.quantity;
-      position.totalCost -= averageCost * trade.quantity;
-      if (position.quantity < 1e-8) { position.quantity = 0; position.totalCost = 0; }
+      if (position.historyComplete) position.totalCost -= averageCost * trade.quantity;
+      if (position.quantity < 1e-8 && position.historyComplete) {
+        position.quantity = 0;
+        position.totalCost = 0;
+        position.date = "";
+        position.purchaseDates = [];
+      }
     }
     positions.set(key, position);
   }
 
-  const imported = [...positions.values()].filter((position) => position.quantity > 1e-8).map((position) => ({
+  const transactionPositions = [...positions.values()].map((position) => ({
+    ...position,
+    transactionCount: transactions.filter((trade) => trade.symbol === position.symbol).length,
+    cost: position.historyComplete && position.quantity > 1e-8 ? position.totalCost / position.quantity : 0,
+    purchaseDates: position.historyComplete ? [...new Set(position.purchaseDates)].sort() : [],
+  }));
+  const imported = transactionPositions.filter((position) => position.quantity > 1e-8).map((position) => ({ ...position, id: crypto.randomUUID(), totalCost: undefined }));
+  return { recognized: true, holdings: imported, positions: transactionPositions, transactionCount: transactions.length };
+}
+
+function parseB3Position(workbook) {
+  const positions = new Map();
+  let recognized = false;
+  for (const sheetName of workbook.SheetNames) {
+    const sheetKey = headerKey(sheetName);
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: "", raw: true });
+    for (let headerRow = 0; headerRow < Math.min(rows.length, 30); headerRow += 1) {
+      const headers = (rows[headerRow] || []).map(headerKey);
+      const productIndex = findColumn(headers, ["produto", "ativo", "nomeativo", "titulo"]);
+      const symbolIndex = findColumn(headers, ["codigodenegociacao", "ticker", "symbol"]);
+      const quantityIndex = findColumn(headers, ["quantidade"]);
+      if (productIndex < 0 || quantityIndex < 0) continue;
+      recognized = true;
+      const closePriceIndex = findColumn(headers, ["precodefechamento", "precoatualizadomtm", "precoatualizadocurva", "precoatualizadofechamento"]);
+      const currentValueIndex = findColumn(headers, ["valoratualizado", "valoratualizadomtm", "valoratualizadocurva", "valoratualizadofechamento", "valorbruto"]);
+      const investedValueIndex = findColumn(headers, ["valoraplicado"]);
+      for (const row of rows.slice(headerRow + 1)) {
+        const product = String(row[productIndex] ?? "").trim();
+        const rawSymbol = symbolIndex >= 0 ? String(row[symbolIndex] ?? "").trim().toUpperCase() : "";
+        const quantity = numberFromCell(row[quantityIndex]);
+        if (!product || !Number.isFinite(quantity) || quantity <= 0) continue;
+        const symbol = rawSymbol || product;
+        const type = sheetKey.includes("bdr") ? "BDR"
+          : sheetKey.includes("tesouro") ? "Tesouro"
+            : sheetKey.includes("rendafixa") ? "Renda Fixa"
+              : classifyB3Asset(symbol, product);
+        const unitPrice = closePriceIndex >= 0 ? numberFromCell(row[closePriceIndex]) : NaN;
+        const totalValue = currentValueIndex >= 0 ? numberFromCell(row[currentValueIndex]) : NaN;
+        const price = Number.isFinite(unitPrice) && unitPrice > 0 ? unitPrice
+          : Number.isFinite(totalValue) && totalValue > 0 ? totalValue / quantity : 0;
+        const investedValue = investedValueIndex >= 0 ? numberFromCell(row[investedValueIndex]) : NaN;
+        const cost = sheetKey.includes("tesouro") && Number.isFinite(investedValue) && investedValue > 0 ? investedValue / quantity : 0;
+        const key = symbol;
+        const position = positions.get(key) || { symbol, name: product, type, quantity: 0, currentValue: 0, price: 0, cost: 0, date: "", purchaseDates: [] };
+        position.quantity += quantity;
+        position.currentValue += Number.isFinite(totalValue) && totalValue > 0 ? totalValue : quantity * price;
+        if (cost > 0) position.cost = (position.cost * (position.quantity - quantity) + cost * quantity) / position.quantity;
+        positions.set(key, position);
+      }
+      break;
+    }
+  }
+  const imported = [...positions.values()].map((position) => ({
     ...position,
     id: crypto.randomUUID(),
-    cost: position.totalCost / position.quantity,
-    purchaseDates: [...new Set(position.purchaseDates)].sort(),
-    transactionCount: transactions.filter((trade) => trade.symbol === position.symbol).length,
-    totalCost: undefined,
+    price: position.quantity > 0 ? position.currentValue / position.quantity : position.price,
+    currentValue: undefined,
   }));
-  return { recognized: true, holdings: imported, transactionCount: transactions.length };
+  return { recognized, holdings: imported };
+}
+
+function combineB3Reports(positionReport, tradeReport) {
+  const transactionPositions = new Map((tradeReport?.positions || []).map((position) => [position.symbol, position]));
+  let reconciledCostCount = 0;
+  const holdings = positionReport.holdings.map((position) => {
+    const history = transactionPositions.get(position.symbol);
+    const reconciled = history?.historyComplete
+      && Math.abs(history.quantity - position.quantity) <= Math.max(0.01, position.quantity * 1e-6)
+      && Number(history.cost) > 0;
+    if (reconciled) reconciledCostCount += 1;
+    return {
+      ...position,
+      cost: reconciled ? history.cost : position.cost,
+      date: reconciled ? history.date : position.date,
+      purchaseDates: reconciled ? history.purchaseDates : position.purchaseDates,
+    };
+  });
+  return { holdings, reconciledCostCount, unknownCostCount: holdings.filter((position) => !(Number(position.cost) > 0)).length };
 }
 
 function parseSheetRows(rows) {
@@ -335,30 +417,51 @@ function formatDate(value) {
 }
 
 async function importFile(event) {
-  const file = event.target.files?.[0];
-  if (!file) return;
+  const files = [...(event.target.files || [])];
+  if (!files.length) return;
   try {
-    const data = await file.arrayBuffer();
-    const workbook = XLSX.read(data, { cellDates: true });
-    const b3Report = parseB3Transactions(workbook);
+    const workbooks = await Promise.all(files.map(async (file) => XLSX.read(await file.arrayBuffer(), { cellDates: true })));
+    const positionReport = workbooks.map(parseB3Position).find((report) => report.recognized);
+    const tradeReports = workbooks.map((workbook) => parseB3Transactions(workbook, { allowIncompleteHistory: Boolean(positionReport) })).filter((report) => report.recognized);
     let imported;
-    if (b3Report.recognized) {
-      if (b3Report.error) throw new Error(b3Report.error);
-      imported = b3Report.holdings;
-      if (!imported.length) throw new Error("O relatório não contém posições abertas após considerar as compras e vendas.");
-      if (holdings.length && !window.confirm(`O Excel da B3 contém ${imported.length} ativos e ${b3Report.transactionCount} negociações. OK substitui a carteira atual; Cancelar mantém a carteira sem importar.`)) return;
+    let message;
+    const isB3Import = Boolean(positionReport || tradeReports.length);
+
+    if (positionReport && tradeReports.length > 1) throw new Error("Selecione apenas um Excel de Posição e um de Negociação da B3.");
+    if (positionReport && tradeReports.length === 1) {
+      const trades = tradeReports[0];
+      if (trades.error) throw new Error(trades.error);
+      const combined = combineB3Reports(positionReport, trades);
+      imported = combined.holdings;
+      message = `Posição da B3 importada: ${imported.length} ativos; ${combined.reconciledCostCount} com custo reconciliado e ${combined.unknownCostCount} sem histórico de custo suficiente.`;
+    } else if (positionReport) {
+      imported = positionReport.holdings;
+      message = `Posição da B3 importada: ${imported.length} ativos. Selecione também o Excel de Negociação para preencher custos e datas quando o histórico conciliar.`;
+    } else if (tradeReports.length === 1) {
+      const trades = tradeReports[0];
+      if (trades.error) throw new Error(trades.error);
+      imported = trades.holdings;
+      message = `${imported.length} posições importadas de ${trades.transactionCount} negociações.`;
+    } else if (tradeReports.length > 1) {
+      throw new Error("Selecione apenas um Excel de Negociação da B3 junto do Excel de Posição correspondente.");
     } else {
+      if (files.length > 1) throw new Error("Selecione o Excel de Posição e/ou Negociação da B3, ou apenas uma planilha própria.");
+      const workbook = workbooks[0];
       const sheetName = workbook.SheetNames.find((name) => headerKey(name) === "investimentos") || workbook.SheetNames[0];
       const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: "", raw: true });
       imported = parseSheetRows(rows);
       if (!imported.length) throw new Error("Não encontrei posições com ativo e quantidade nesta planilha.");
+      message = `${imported.length} ativos importados. A planilha foi lida localmente.`;
     }
-    const shouldReplace = b3Report.recognized || holdings.length === 0 || window.confirm(`Foram encontrados ${imported.length} ativos. OK substitui a carteira atual; Cancelar adiciona à carteira existente.`);
+
+    if (!imported.length) throw new Error("O arquivo não contém posições atuais para importar.");
+    if (isB3Import && holdings.length && !window.confirm(`Foram encontrados ${imported.length} ativos na B3. OK substitui a carteira atual; Cancelar mantém os dados sem importar.`)) return;
+    const shouldReplace = isB3Import || holdings.length === 0 || window.confirm(`Foram encontrados ${imported.length} ativos. OK substitui a carteira atual; Cancelar adiciona à carteira existente.`);
     holdings = shouldReplace ? imported : [...holdings, ...imported];
     saveHoldings();
     selectedFilter = "Todos";
     render();
-    showToast(b3Report.recognized ? `${imported.length} posições da B3 importadas de ${b3Report.transactionCount} negociações.` : `${imported.length} ativos importados. A planilha foi lida localmente.`);
+    showToast(message);
   } catch (error) {
     showToast(error.message || "Não foi possível ler essa planilha.", true);
   } finally {

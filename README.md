@@ -16,11 +16,11 @@ Use **Importar planilha** e selecione um arquivo `.xlsx` ou `.xls`. A leitura ac
 
 ### Excel da B3
 
-Na Área do Investidor da B3, exporte o relatório de **Negociação** com o maior período disponível (desde a primeira compra) e importe esse Excel. O app procura as colunas de data, ativo/código, compra ou venda, quantidade e preço/valor. Ele consolida compras e vendas por ticker, estima o preço médio pelo custo das compras e guarda as datas de compra encontradas. Vendas são descontadas pelo custo médio da posição.
+Na Área do Investidor da B3, exporte os relatórios de **Minha carteira/Posição** e **Extratos > Negociação**. No seletor de arquivos, escolha os dois Excels ao mesmo tempo (use `Command` no Mac ou `Ctrl` no Windows para selecionar ambos). A Posição fornece quantidade e preço atuais; Negociação fornece compras, vendas e datas. O app consolida as operações por ativo e usa o custo médio somente quando o saldo das negociações confere com a posição atual e não há lacunas no histórico.
 
-O relatório precisa incluir o histórico completo para que vendas anteriores não deixem a posição incorreta. Esta versão importa negociações de compra e venda de ativos listados; não reconstrói transferências, eventos corporativos, proventos, custos operacionais ou saldos de Tesouro Direto. Se os títulos ou cabeçalhos do arquivo exportado forem diferentes, envie uma amostra do Excel (pode ocultar seus dados pessoais) para adaptar o mapeamento. Não envie senha nem código de acesso da B3.
+Quando o histórico estiver incompleto ou o saldo não conciliar, ações, FIIs e BDRs ainda são importados com a quantidade atual, mas sem custo médio ou datas de compra. O resultado da carteira considera somente ativos com custo conhecido. A importação também lê Tesouro Direto e Renda Fixa da planilha de posição; os valores dessas classes vêm do relatório, sem cotação automática. A planilha de Negociação sozinha só pode reconstruir posições quando todas as compras anteriores às vendas estão no arquivo.
 
-Ao importar um relatório da B3 com posições já cadastradas, confirme a substituição. Os dados consolidados ficam no `localStorage` deste navegador e não são enviados para uma conta ou banco de dados. A importação não conecta sua conta B3 nem sincroniza automaticamente operações futuras.
+Esta versão não reconstrói transferências, eventos corporativos, proventos nem custos operacionais. Ao importar a Posição da B3, confirme a substituição da carteira atual. Os dados consolidados ficam no `localStorage` deste navegador e não são enviados para uma conta ou banco de dados. A importação não conecta sua conta B3 nem sincroniza automaticamente operações futuras.
 
 Planilhas próprias seguem aceitas: o app procura a aba `Investimentos` (ou a primeira aba) e mapeia tipo, data de compra, ativo, quantidade, valor de compra e valor atual.
 
