@@ -309,9 +309,11 @@ function parseB3Position(workbook) {
   let recognized = false;
   for (const sheetName of workbook.SheetNames) {
     const sheetKey = headerKey(sheetName);
+    if (sheetKey.includes("movimentacao")) continue;
     const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: "", raw: true });
     for (let headerRow = 0; headerRow < Math.min(rows.length, 30); headerRow += 1) {
       const headers = (rows[headerRow] || []).map(headerKey);
+      if (findColumn(headers, ["entradasaida"]) >= 0 && findColumn(headers, ["movimentacao"]) >= 0) continue;
       const productIndex = findColumn(headers, ["produto", "ativo", "nomeativo", "titulo"]);
       const symbolIndex = findColumn(headers, ["codigodenegociacao", "ticker", "symbol"]);
       const quantityIndex = findColumn(headers, ["quantidade"]);
@@ -420,6 +422,7 @@ async function importFile(event) {
   const files = [...(event.target.files || [])];
   if (!files.length) return;
   try {
+    if (files.length > 2) throw new Error("Selecione apenas os Excels de Posição e Negociação da B3. O extrato de Movimentação não é necessário para esta importação.");
     const workbooks = await Promise.all(files.map(async (file) => XLSX.read(await file.arrayBuffer(), { cellDates: true })));
     const positionReport = workbooks.map(parseB3Position).find((report) => report.recognized);
     const tradeReports = workbooks.map((workbook) => parseB3Transactions(workbook, { allowIncompleteHistory: Boolean(positionReport) })).filter((report) => report.recognized);
@@ -427,6 +430,7 @@ async function importFile(event) {
     let message;
     const isB3Import = Boolean(positionReport || tradeReports.length);
 
+    if (files.length === 2 && !(positionReport && tradeReports.length === 1)) throw new Error("Selecione juntos o Excel de Posição e o de Negociação da B3. Movimentação não é usado nesta importação.");
     if (positionReport && tradeReports.length > 1) throw new Error("Selecione apenas um Excel de Posição e um de Negociação da B3.");
     if (positionReport && tradeReports.length === 1) {
       const trades = tradeReports[0];
@@ -445,6 +449,7 @@ async function importFile(event) {
     } else if (tradeReports.length > 1) {
       throw new Error("Selecione apenas um Excel de Negociação da B3 junto do Excel de Posição correspondente.");
     } else {
+      if (movementReportCount) throw new Error("Este é um Excel de Movimentação da B3. Ele contém proventos, transferências e eventos; selecione também o Excel de Posição para importar seus saldos atuais.");
       if (files.length > 1) throw new Error("Selecione o Excel de Posição e/ou Negociação da B3, ou apenas uma planilha própria.");
       const workbook = workbooks[0];
       const sheetName = workbook.SheetNames.find((name) => headerKey(name) === "investimentos") || workbook.SheetNames[0];
@@ -455,7 +460,10 @@ async function importFile(event) {
     }
 
     if (!imported.length) throw new Error("O arquivo não contém posições atuais para importar.");
-    if (isB3Import && holdings.length && !window.confirm(`Foram encontrados ${imported.length} ativos na B3. OK substitui a carteira atual; Cancelar mantém os dados sem importar.`)) return;
+    if (isB3Import && holdings.length) {
+      const replacementNote = holdings.length ? " A confirmação também substitui a carteira atual." : "";
+      if (!window.confirm(`Foram encontrados ${imported.length} ativos na B3.${replacementNote} Continuar?`)) return;
+    }
     const shouldReplace = isB3Import || holdings.length === 0 || window.confirm(`Foram encontrados ${imported.length} ativos. OK substitui a carteira atual; Cancelar adiciona à carteira existente.`);
     holdings = shouldReplace ? imported : [...holdings, ...imported];
     saveHoldings();

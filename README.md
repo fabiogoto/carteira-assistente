@@ -12,15 +12,15 @@ Para testar também a função de cotações localmente, instale o Netlify CLI e
 
 ## Importar a carteira
 
-Use **Importar planilha** e selecione um arquivo `.xlsx` ou `.xls`. A leitura acontece no navegador; o arquivo não é enviado ao site.
+Use **Importar arquivos** e selecione um arquivo `.xlsx` ou `.xls`. A leitura acontece no navegador; os arquivos não são enviados ao site.
 
 ### Excel da B3
 
-Na Área do Investidor da B3, exporte os relatórios de **Minha carteira/Posição** e **Extratos > Negociação**. No seletor de arquivos, escolha os dois Excels ao mesmo tempo (use `Command` no Mac ou `Ctrl` no Windows para selecionar ambos). A Posição fornece quantidade e preço atuais; Negociação fornece compras, vendas e datas. O app consolida as operações por ativo e usa o custo médio somente quando o saldo das negociações confere com a posição atual e não há lacunas no histórico.
+Na Área do Investidor da B3, exporte os relatórios de **Minha carteira/Posição** e **Extratos > Negociação**. No seletor de arquivos, escolha somente esses dois Excels ao mesmo tempo (use `Command` no Mac ou `Ctrl` no Windows para selecionar ambos). A Posição fornece quantidade e preço atuais; Negociação fornece compras, vendas e datas. O app consolida as operações por ativo e usa o custo médio somente quando o saldo das negociações confere com a posição atual e não há lacunas no histórico. O extrato de Movimentação não é necessário para essa importação.
 
 Quando o histórico estiver incompleto ou o saldo não conciliar, ações, FIIs e BDRs ainda são importados com a quantidade atual, mas sem custo médio ou datas de compra. O resultado da carteira considera somente ativos com custo conhecido. A importação também lê Tesouro Direto e Renda Fixa da planilha de posição; os valores dessas classes vêm do relatório, sem cotação automática. A planilha de Negociação sozinha só pode reconstruir posições quando todas as compras anteriores às vendas estão no arquivo.
 
-Esta versão não reconstrói transferências, eventos corporativos, proventos nem custos operacionais. Ao importar a Posição da B3, confirme a substituição da carteira atual. Os dados consolidados ficam no `localStorage` deste navegador e não são enviados para uma conta ou banco de dados. A importação não conecta sua conta B3 nem sincroniza automaticamente operações futuras.
+Esta versão não importa proventos, transferências, eventos corporativos nem custos operacionais do extrato de Movimentação. Ao importar a Posição da B3, confirme a substituição da carteira atual. Os dados consolidados ficam no `localStorage` deste navegador e não são enviados para uma conta ou banco de dados. A importação não conecta sua conta B3 nem sincroniza automaticamente operações futuras.
 
 Planilhas próprias seguem aceitas: o app procura a aba `Investimentos` (ou a primeira aba) e mapeia tipo, data de compra, ativo, quantidade, valor de compra e valor atual.
 
