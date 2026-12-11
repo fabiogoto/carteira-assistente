@@ -47,6 +47,11 @@ function money(value) {
   return Number.isFinite(Number(value)) ? currency.format(Number(value)) : "—";
 }
 
+function assetSymbolKey(value = "") {
+  const normalized = String(value).trim().toUpperCase();
+  return normalized.match(/^([A-Z0-9][A-Z0-9.^-]{1,15})\s*[-–—]/)?.[1] || normalized;
+}
+
 function normalizedType(value = "") {
   const type = String(value).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   if (type.includes("fii")) return "FII";
@@ -131,17 +136,27 @@ function portfolioList() {
   const types = [...new Set(holdings.map((item) => normalizedType(item.type)))];
   const filters = ["Todos", ...types];
   const items = selectedFilter === "Todos" ? holdings : holdings.filter((item) => normalizedType(item.type) === selectedFilter);
-  return `<div class="table-wrap"><table><thead><tr><th>Ativo</th><th>Classe</th><th>Quantidade</th><th>Preço médio</th><th>Preço atual</th><th>Valor de mercado</th><th>Resultado</th><th></th></tr></thead><tbody>${items.map((item) => {
+  const incomeBySymbol = new Map();
+  for (const payment of distributions) {
+    const key = assetSymbolKey(payment.symbol || payment.name);
+    incomeBySymbol.set(key, (incomeBySymbol.get(key) || 0) + (Number(payment.amount) || 0));
+  }
+  return `<div class="table-wrap"><table><thead><tr><th>Ativo</th><th>Classe</th><th>Quantidade</th><th>Preço médio</th><th>Preço atual</th><th>Valor de mercado</th><th>Resultado total</th><th></th></tr></thead><tbody>${items.map((item) => {
     const value = (Number(item.quantity) || 0) * (Number(item.price) || 0);
     const hasCost = Number(item.cost) > 0;
     const invested = (Number(item.quantity) || 0) * (Number(item.cost) || 0);
-    const gain = hasCost ? value - invested : null;
+    const income = incomeBySymbol.get(assetSymbolKey(item.symbol || item.name)) || 0;
+    const marketGain = hasCost ? value - invested : null;
+    const gain = (marketGain ?? 0) + income;
+    const hasResult = marketGain !== null || income > 0;
     const initials = esc((item.symbol || item.name || "A").slice(0, 2));
-    const gainPercent = hasCost && invested ? (gain / invested) * 100 : null;
+    const gainPercent = hasCost && invested && hasResult ? (gain / invested) * 100 : null;
     const purchaseDates = (item.purchaseDates?.length ? item.purchaseDates : item.date ? [item.date] : []).map((date) => new Date(`${date}T12:00:00`).toLocaleDateString("pt-BR"));
     const dateLabel = purchaseDates.length > 1 ? `${purchaseDates.length} compras · ${purchaseDates[0]} – ${purchaseDates.at(-1)}` : purchaseDates.length ? `Compra em ${purchaseDates[0]}` : item.name || "";
     const dateTitle = purchaseDates.length > 1 ? `Datas de compra: ${purchaseDates.join(", ")}` : dateLabel;
-    return `<tr><td><div class="asset-cell"><span class="asset-icon ${esc(normalizedType(item.type).toLowerCase())}">${initials}</span><span><strong>${esc(item.symbol || item.name)}</strong><small title="${esc(dateTitle)}">${esc(dateLabel)}</small></span></div></td><td><span class="type-pill">${esc(normalizedType(item.type))}</span></td><td>${number.format(Number(item.quantity) || 0)}</td><td>${hasCost ? money(item.cost) : '<span class="muted">Sem dado</span>'}</td><td>${Number(item.price) > 0 ? money(item.price) : '<span class="muted">Pendente</span>'}</td><td class="strong">${money(value)}</td><td>${gain === null ? '<span class="muted">—</span>' : `<span class="${gain >= 0 ? "positive" : "negative"}">${gain >= 0 ? "+" : "−"}${money(Math.abs(gain))}</span><small class="result-percent ${gain >= 0 ? "positive" : "negative"}">${gainPercent >= 0 ? "+" : ""}${gainPercent.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%</small>`}</td><td><div class="row-actions"><button class="icon-button" data-edit="${esc(item.id)}" aria-label="Editar ${esc(item.symbol)}">${icon("edit")}</button><button class="icon-button row-remove" data-remove="${esc(item.id)}" aria-label="Remover ${esc(item.symbol)}">×</button></div></td></tr>`;
+    const marketText = marketGain === null ? "Mercado sem custo" : `Mercado ${marketGain >= 0 ? "+" : "−"}${money(Math.abs(marketGain))}`;
+    const incomeText = `Proventos +${money(income)}`;
+    return `<tr><td><div class="asset-cell"><span class="asset-icon ${esc(normalizedType(item.type).toLowerCase())}">${initials}</span><span><strong>${esc(item.symbol || item.name)}</strong><small title="${esc(dateTitle)}">${esc(dateLabel)}</small></span></div></td><td><span class="type-pill">${esc(normalizedType(item.type))}</span></td><td>${number.format(Number(item.quantity) || 0)}</td><td>${hasCost ? money(item.cost) : '<span class="muted">Sem dado</span>'}</td><td>${Number(item.price) > 0 ? money(item.price) : '<span class="muted">Pendente</span>'}</td><td class="strong">${money(value)}</td><td>${!hasResult ? '<span class="muted">—</span>' : `<span class="${gain >= 0 ? "positive" : "negative"}">${gain >= 0 ? "+" : "−"}${money(Math.abs(gain))}</span>${gainPercent !== null ? `<small class="result-percent ${gain >= 0 ? "positive" : "negative"}">${gainPercent >= 0 ? "+" : ""}${gainPercent.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%</small>` : '<small class="result-breakdown">Rentabilidade indisponível</small>'}<small class="result-breakdown">${esc(marketText)} · ${esc(incomeText)}</small>`}</td><td><div class="row-actions"><button class="icon-button" data-edit="${esc(item.id)}" aria-label="Editar ${esc(item.symbol)}">${icon("edit")}</button><button class="icon-button row-remove" data-remove="${esc(item.id)}" aria-label="Remover ${esc(item.symbol)}">×</button></div></td></tr>`;
   }).join("")}</tbody></table>${items.length ? "" : `<div class="empty-inline"><div class="empty-mark">${icon("wallet")}</div><strong>Sua carteira começa aqui</strong><p>Importe a planilha ou adicione uma posição para visualizar o painel.</p><div class="empty-actions"><button class="button button-primary" data-import>${icon("upload")} Importar planilha</button><button class="button button-secondary" data-add>${icon("plus")} Adicionar ativo</button></div></div>`}</div><div class="table-footer"><span>Exibindo ${items.length} de ${holdings.length} ativos</span><button class="link-button" data-import>Importar planilha ${icon("arrow")}</button></div>`;
 }
 
