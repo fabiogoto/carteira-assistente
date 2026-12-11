@@ -1,0 +1,289 @@
+import * as XLSX from "xlsx";
+import "./style.css";
+
+const STORAGE_KEY = "carteira-assistente-v1";
+const HISTORY_KEY = `${STORAGE_KEY}-history`;
+const app = document.querySelector("#app");
+const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const number = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 6 });
+let holdings = loadHoldings();
+let selectedFilter = "Todos";
+let quoteStatus = "";
+let editingId = null;
+
+function loadHoldings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveHoldings() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(holdings));
+}
+
+function esc(value = "") {
+  return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+}
+
+function money(value) {
+  return Number.isFinite(Number(value)) ? currency.format(Number(value)) : "—";
+}
+
+function normalizedType(value = "") {
+  const type = String(value).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (type.includes("fii")) return "FII";
+  if (type.includes("crip") || type.includes("crypto")) return "Cripto";
+  if (type.includes("tesouro") || type.includes("renda fixa")) return "Tesouro";
+  if (type.includes("eua") || type.includes("usa")) return "Exterior";
+  if (type.includes("bdr")) return "BDR";
+  return "Ação";
+}
+
+function getMetrics() {
+  const currentValue = holdings.reduce((sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.price) || 0), 0);
+  const pricedCost = holdings.reduce((sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.cost) || 0), 0);
+  const hasCost = holdings.some((item) => Number(item.cost) > 0);
+  const gain = currentValue - pricedCost;
+  const gainPercent = pricedCost > 0 ? (gain / pricedCost) * 100 : null;
+  return { currentValue, pricedCost, gain, gainPercent, hasCost };
+}
+
+function loadHistory() {
+  try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"); } catch { return []; }
+}
+
+function historyLine() {
+  const history = loadHistory().slice(-18);
+  if (history.length < 2) return "";
+  const values = history.map((item) => Number(item.value)).filter(Number.isFinite);
+  if (values.length < 2) return "";
+  const low = Math.min(...values);
+  const span = Math.max(...values) - low || 1;
+  return values.map((value, index) => `${index ? "L" : "M"}${(index / (values.length - 1)) * 320},${44 - ((value - low) / span) * 38}`).join(" ");
+}
+
+function icon(name) {
+  const paths = {
+    overview: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    wallet: '<path d="M20 8V5a2 2 0 0 0-2-2H5a3 3 0 0 0 0 6h15v10H5a3 3 0 0 1-3-3V6"/><path d="M20 12h-4a2 2 0 1 0 0 4h4"/><path d="M16 14h.01"/>',
+    chart: '<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.6a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.7-1l-1.7.6-1.4-2.4L7.3 15a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.6a8 8 0 0 1 1.7-1L11 7.3h2.8l.3 1.8a8 8 0 0 1 1.7 1l1.7-.6 1.4 2.4-1.4 1.1a8 8 0 0 1-.1 2Z"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5M12 3v12"/>',
+    refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.7-2L20 12M4 12l2.7 5a7 7 0 0 0 11.7-2"/>',
+    arrow: '<path d="M7 17 17 7M7 7h10v10"/>',
+    down: '<path d="m7 10 5 5 5-5"/>',
+    more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+    trend: '<path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/>',
+  };
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || ""}</svg>`;
+}
+
+function portfolioList() {
+  const types = [...new Set(holdings.map((item) => normalizedType(item.type)))];
+  const filters = ["Todos", ...types];
+  const items = selectedFilter === "Todos" ? holdings : holdings.filter((item) => normalizedType(item.type) === selectedFilter);
+  return `<div class="table-wrap"><table><thead><tr><th>Ativo</th><th>Classe</th><th>Quantidade</th><th>Preço médio</th><th>Preço atual</th><th>Valor de mercado</th><th>Resultado</th><th></th></tr></thead><tbody>${items.map((item) => {
+    const value = (Number(item.quantity) || 0) * (Number(item.price) || 0);
+    const hasCost = Number(item.cost) > 0;
+    const invested = (Number(item.quantity) || 0) * (Number(item.cost) || 0);
+    const gain = hasCost ? value - invested : null;
+    const initials = esc((item.symbol || item.name || "A").slice(0, 2));
+    const gainPercent = hasCost && invested ? (gain / invested) * 100 : null;
+    const dateLabel = item.date ? `Compra em ${new Date(`${item.date}T12:00:00`).toLocaleDateString("pt-BR")}` : item.name || "";
+    return `<tr><td><div class="asset-cell"><span class="asset-icon ${esc(normalizedType(item.type).toLowerCase())}">${initials}</span><span><strong>${esc(item.symbol || item.name)}</strong><small>${esc(dateLabel)}</small></span></div></td><td><span class="type-pill">${esc(normalizedType(item.type))}</span></td><td>${number.format(Number(item.quantity) || 0)}</td><td>${hasCost ? money(item.cost) : '<span class="muted">Sem dado</span>'}</td><td>${Number(item.price) > 0 ? money(item.price) : '<span class="muted">Pendente</span>'}</td><td class="strong">${money(value)}</td><td>${gain === null ? '<span class="muted">—</span>' : `<span class="${gain >= 0 ? "positive" : "negative"}">${gain >= 0 ? "+" : "−"}${money(Math.abs(gain))}</span><small class="result-percent ${gain >= 0 ? "positive" : "negative"}">${gainPercent >= 0 ? "+" : ""}${gainPercent.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%</small>`}</td><td><div class="row-actions"><button class="icon-button" data-edit="${esc(item.id)}" aria-label="Editar ${esc(item.symbol)}">${icon("edit")}</button><button class="icon-button row-remove" data-remove="${esc(item.id)}" aria-label="Remover ${esc(item.symbol)}">×</button></div></td></tr>`;
+  }).join("")}</tbody></table>${items.length ? "" : `<div class="empty-inline"><div class="empty-mark">${icon("wallet")}</div><strong>Sua carteira começa aqui</strong><p>Importe a planilha ou adicione uma posição para visualizar o painel.</p><div class="empty-actions"><button class="button button-primary" data-import>${icon("upload")} Importar planilha</button><button class="button button-secondary" data-add>${icon("plus")} Adicionar ativo</button></div></div>`}</div><div class="table-footer"><span>Exibindo ${items.length} de ${holdings.length} ativos</span><button class="link-button" data-import>Importar planilha ${icon("arrow")}</button></div>`;
+}
+
+function allocation() {
+  if (!holdings.length) return `<div class="empty-chart"><span class="chart-ring">${icon("chart")}</span><p>A alocação aparecerá quando você adicionar ativos.</p></div>`;
+  const totals = {};
+  holdings.forEach((item) => { const key = normalizedType(item.type); totals[key] = (totals[key] || 0) + (Number(item.quantity) || 0) * (Number(item.price) || 0); });
+  const sum = Object.values(totals).reduce((a, b) => a + b, 0) || 1;
+  const colors = ["#4263eb", "#27a58b", "#d99b40", "#9c77d4", "#e27361", "#6d879b"];
+  let offset = 0;
+  const segments = Object.entries(totals).map(([label, value], index) => {
+    const portion = (value / sum) * 100;
+    const segment = `<circle cx="60" cy="60" r="46" fill="none" stroke="${colors[index % colors.length]}" stroke-width="11" stroke-dasharray="${portion} ${100 - portion}" stroke-dashoffset="${-offset}" pathLength="100"/>`;
+    offset += portion;
+    return segment;
+  }).join("");
+  return `<div class="allocation-body"><div class="donut"><svg viewBox="0 0 120 120" role="img" aria-label="Gráfico de distribuição da carteira">${segments}<circle cx="60" cy="60" r="35" fill="#fff"/><text x="60" y="56" text-anchor="middle">${holdings.length}</text><text x="60" y="70" text-anchor="middle">ativos</text></svg></div><div class="legend">${Object.entries(totals).map(([label, value], index) => `<div class="legend-row"><span class="legend-name"><i style="--legend:${colors[index % colors.length]}"></i>${esc(label)}</span><strong>${((value / sum) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</strong></div>`).join("")}</div></div>`;
+}
+
+function render() {
+  const metrics = getMetrics();
+  const resultPct = metrics.gainPercent;
+  const now = new Date();
+  const greeting = now.getHours() < 12 ? "Bom dia" : now.getHours() < 18 ? "Boa tarde" : "Boa noite";
+  const dateLabel = now.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" }).toLocaleUpperCase("pt-BR");
+  const line = historyLine();
+  const lastUpdated = localStorage.getItem(`${STORAGE_KEY}-updated`);
+  app.innerHTML = `<div class="shell"><aside class="sidebar"><a class="brand" href="#" aria-label="Carteira início"><span class="brand-mark">${icon("chart")}</span><span>carteira<span class="brand-dot">.</span></span></a><div class="workspace-label">ESPAÇO PESSOAL</div><nav class="side-nav"><a class="nav-item active" href="#inicio">${icon("overview")}<span>Visão geral</span></a><a class="nav-item" href="#carteira">${icon("wallet")}<span>Meus ativos</span><span class="nav-count">${holdings.length}</span></a><a class="nav-item" href="#desempenho">${icon("chart")}<span>Desempenho</span></a></nav><div class="sidebar-bottom"><div class="plan-card"><span class="plan-icon">✦</span><strong>Sua carteira,<br/>em um só lugar</strong><p>Uma visão clara para acompanhar suas decisões.</p><a href="#privacidade">Como funciona ${icon("arrow")}</a></div><button class="profile-button"><span class="avatar">F</span><span class="profile-copy"><strong>Minha carteira</strong><small>Espaço pessoal</small></span>${icon("down")}</button></div></aside><main class="main" id="inicio"><header class="topbar"><button class="mobile-brand"><span class="brand-mark">${icon("chart")}</span> carteira<span class="brand-dot">.</span></button><div class="breadcrumb"><span>Carteira</span>${icon("arrow")}<strong>Visão geral</strong></div><div class="top-actions"><span class="updated-label"><i class="live-dot"></i>${lastUpdated ? `Atualizado ${new Date(lastUpdated).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "Seus dados neste dispositivo"}</span><button class="button button-secondary top-import" data-import>${icon("upload")}<span>Importar planilha</span></button><button class="button button-primary" data-add>${icon("plus")}<span>Novo ativo</span></button></div></header><section class="content"><div class="page-heading"><div><p class="eyebrow">${esc(dateLabel)}</p><h1>${greeting}<span class="heading-period">.</span></h1><p class="subtitle">Acompanhe sua carteira e veja como seus investimentos estão evoluindo.</p></div><span class="period-label">Patrimônio consolidado</span></div><div class="metrics-grid"><article class="metric-card primary-metric"><div class="metric-top"><span>Patrimônio atual</span><span class="metric-icon">${icon("wallet")}</span></div><strong class="metric-value">${money(metrics.currentValue)}</strong><div class="metric-meta"><span class="metric-caption">${holdings.length} ${holdings.length === 1 ? "ativo acompanhado" : "ativos acompanhados"}</span></div>${line ? `<div class="metric-sparkline" aria-hidden="true"><svg viewBox="0 0 320 52" preserveAspectRatio="none"><path d="${line}"/></svg></div><span class="spark-note">Histórico deste dispositivo</span>` : `<div class="history-hint">${icon("trend")} <span>${holdings.length ? "Atualize os preços para iniciar o histórico" : "Importe sua carteira para começar"}</span></div>`}</article><article class="metric-card"><div class="metric-top"><span>Total investido</span><span class="metric-icon pale-blue">${icon("chart")}</span></div><strong class="metric-value">${metrics.hasCost ? money(metrics.pricedCost) : "—"}</strong><div class="metric-meta"><span class="metric-caption">${metrics.hasCost ? "Com base nos preços de compra informados" : "Adicione preço de compra para calcular"}</span></div><div class="metric-footnote">${icon("trend")} <span>Base de custo</span></div></article><article class="metric-card"><div class="metric-top"><span>Resultado acumulado</span><span class="metric-icon ${metrics.gain >= 0 ? "pale-green" : "pale-red"}">${icon("arrow")}</span></div><strong class="metric-value ${metrics.hasCost ? (metrics.gain >= 0 ? "positive" : "negative") : ""}">${metrics.hasCost ? `${metrics.gain >= 0 ? "+" : "−"}${money(Math.abs(metrics.gain))}` : "—"}</strong><div class="metric-meta">${metrics.hasCost ? `<span class="${metrics.gain >= 0 ? "positive" : "negative"}">${metrics.gain >= 0 ? "+" : ""}${resultPct.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%</span><span class="metric-caption">sobre o valor de compra</span>` : `<span class="metric-caption">Disponível após informar custos de compra</span>`}</div><div class="metric-footnote">${icon("trend")} <span>Resultado não inclui proventos</span></div></article></div><div class="section-heading" id="carteira"><div><div class="section-title-row"><h2>Meus ativos</h2><span class="count-badge">${holdings.length}</span></div><p>Posições e cotações da sua carteira</p></div><div class="section-actions"><button class="button button-secondary refresh-button" data-refresh>${icon("refresh")} Atualizar preços</button><button class="button button-primary add-small" data-add>${icon("plus")} Adicionar ativo</button></div></div>${quoteStatus ? `<div class="notice ${quoteStatus.includes("atualizadas") ? "notice-success" : ""}">${esc(quoteStatus)}</div>` : ""}<div class="filter-row">${["Todos", ...new Set(holdings.map((item) => normalizedType(item.type)))].map((type) => `<button class="filter-chip ${selectedFilter === type ? "selected" : ""}" data-filter="${esc(type)}">${esc(type)}${type === "Todos" ? ` <span>${holdings.length}</span>` : ""}</button>`).join("")}<button class="filter-more">Filtros ${icon("down")}</button></div><div class="panel holdings-panel">${portfolioList()}</div><div class="lower-grid"><section class="panel allocation-panel"><div class="panel-heading"><div><h2>Alocação por classe</h2><p>Distribuição do patrimônio atual</p></div><button class="icon-button" aria-label="Mais opções">${icon("more")}</button></div>${allocation()}</section><section class="panel insight-panel" id="desempenho"><div class="panel-heading"><div><h2>Desempenho</h2><p>Uma leitura transparente da sua carteira</p></div><span class="insight-symbol">${icon("trend")}</span></div><div class="insight-content"><div class="insight-line"><span>Posições com preço de compra</span><strong>${holdings.filter((item) => Number(item.cost) > 0).length} de ${holdings.length}</strong></div><div class="progress-track"><span style="width:${holdings.length ? (holdings.filter((item) => Number(item.cost) > 0).length / holdings.length) * 100 : 0}%"></span></div><p>O resultado compara preço médio informado com a cotação atual. Ativos sem histórico de compra ficam fora desse cálculo.</p><div class="insight-divider"></div><div class="source-note"><span>${icon("settings")}</span><div><strong>Dados sob seu controle</strong><small>Carteira salva somente neste navegador.</small></div></div></div></section></div><footer class="footer" id="privacidade"><span>Dados indicativos. Não constituem recomendação de investimento.</span><span>Privacidade por padrão <i>·</i> seus dados ficam no dispositivo</span></footer></section></main><input type="file" id="file-input" accept=".xlsx,.xls,.csv" hidden/><dialog id="asset-dialog" class="asset-dialog"><form method="dialog" class="dialog-close-row"><button class="icon-button" aria-label="Fechar">×</button></form><div class="dialog-heading"><span class="dialog-badge">${icon("plus")}</span><p class="eyebrow">SUA CARTEIRA</p><h2>Adicionar posição</h2><p>Preencha os dados do ativo para acompanhar o valor e o desempenho.</p></div><form id="asset-form" class="asset-form"><label>Ativo ou ticker<input name="symbol" placeholder="Ex.: PETR4" required maxlength="20" /></label><label>Classe<select name="type"><option>Ação</option><option>FII</option><option>Exterior</option><option>Cripto</option><option>Tesouro</option><option>BDR</option></select></label><div class="form-two"><label>Quantidade<input name="quantity" type="number" min="0.000001" step="any" placeholder="0" required /></label><label>Preço atual (R$)<input name="price" type="number" min="0" step="any" placeholder="Opcional" /></label></div><div class="form-two"><label>Preço de compra (R$)<input name="cost" type="number" min="0" step="any" placeholder="Opcional" /></label><label>Data da compra<input name="date" type="date" /></label></div><div class="dialog-actions"><button type="button" class="button button-secondary" data-close>Cancelar</button><button class="button button-primary" type="submit">Salvar posição</button></div></form></dialog><div class="toast" role="status" aria-live="polite"></div></div>`;
+  bindEvents();
+}
+
+function bindEvents() {
+  document.querySelectorAll("[data-import]").forEach((button) => button.addEventListener("click", () => document.querySelector("#file-input").click()));
+  document.querySelectorAll("[data-add]").forEach((button) => button.addEventListener("click", () => openAssetDialog()));
+  document.querySelectorAll("[data-edit]").forEach((button) => button.addEventListener("click", () => openAssetDialog(button.dataset.edit)));
+  document.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => document.querySelector("#asset-dialog").close()));
+  document.querySelectorAll("[data-filter]").forEach((button) => button.addEventListener("click", () => { selectedFilter = button.dataset.filter; render(); }));
+  document.querySelectorAll("[data-remove]").forEach((button) => button.addEventListener("click", () => { holdings = holdings.filter((item) => item.id !== button.dataset.remove); saveHoldings(); render(); showToast("Ativo removido da carteira."); }));
+  document.querySelector("#file-input").addEventListener("change", importFile);
+  document.querySelector("#asset-form").addEventListener("submit", addAsset);
+  document.querySelector("[data-refresh]").addEventListener("click", refreshQuotes);
+}
+
+function addAsset(event) {
+  event.preventDefault();
+  const data = new FormData(event.currentTarget);
+  const newHolding = {
+    id: editingId || crypto.randomUUID(),
+    symbol: String(data.get("symbol")).trim().toUpperCase(),
+    name: String(data.get("symbol")).trim().toUpperCase(),
+    type: data.get("type"),
+    quantity: Number(data.get("quantity")),
+    price: Number(data.get("price")) || 0,
+    cost: Number(data.get("cost")) || 0,
+    date: data.get("date") || "",
+  };
+  holdings = editingId ? holdings.map((item) => item.id === editingId ? newHolding : item) : [...holdings, newHolding];
+  editingId = null;
+  saveHoldings();
+  render();
+  showToast("Posição salva na carteira.");
+}
+
+function openAssetDialog(id = null) {
+  editingId = id;
+  const form = document.querySelector("#asset-form");
+  form.reset();
+  const item = holdings.find((holding) => holding.id === id);
+  if (item) {
+    form.elements.symbol.value = item.symbol || item.name || "";
+    form.elements.type.value = normalizedType(item.type);
+    form.elements.quantity.value = item.quantity ?? "";
+    form.elements.price.value = item.price || "";
+    form.elements.cost.value = item.cost || "";
+    form.elements.date.value = item.date || "";
+  }
+  document.querySelector(".dialog-heading h2").textContent = item ? "Editar posição" : "Adicionar posição";
+  document.querySelector("#asset-form button[type=submit]").textContent = item ? "Salvar alterações" : "Salvar posição";
+  document.querySelector("#asset-dialog").showModal();
+}
+
+function headerKey(value) {
+  return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function parseSheetRows(rows) {
+  if (!rows.length) return [];
+  const headers = rows[0].map(headerKey);
+  const find = (...aliases) => aliases.map((name) => headers.indexOf(name)).find((index) => index >= 0) ?? -1;
+  const typeIndex = find("tipo", "classe", "classedoativo");
+  const dateIndex = find("datacompra", "data", "purchasedate");
+  const symbolIndex = find("titulo", "ativo", "ticker", "symbol");
+  const quantityIndex = find("quantidade", "qtd", "quantity");
+  const costIndex = find("valorcompra", "precocompra", "customedio", "precomedio");
+  const priceIndex = find("valoratual", "precoatual", "cotacao", "price");
+  if (symbolIndex < 0 || quantityIndex < 0) throw new Error("Não encontrei as colunas de ativo e quantidade. Confira se a planilha tem cabeçalhos na primeira linha.");
+  return rows.slice(1).filter((row) => row[symbolIndex] && Number(row[quantityIndex]) > 0).map((row) => {
+    const rawCost = Number(row[costIndex]) || 0;
+    const rawPrice = Number(row[priceIndex]) || 0;
+    return {
+      id: crypto.randomUUID(),
+      symbol: String(row[symbolIndex]).trim().toUpperCase(),
+      name: String(row[symbolIndex]).trim(),
+      type: normalizedType(row[typeIndex]),
+      quantity: Number(row[quantityIndex]),
+      cost: rawCost > 0 ? rawCost : 0,
+      price: rawPrice > 0 ? rawPrice : 0,
+      date: formatDate(row[dateIndex]),
+    };
+  });
+}
+
+function formatDate(value) {
+  if (!value) return "";
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  if (typeof value === "number" && value > 20000) {
+    const parts = XLSX.SSF.parse_date_code(value);
+    if (parts) return `${parts.y}-${String(parts.m).padStart(2, "0")}-${String(parts.d).padStart(2, "0")}`;
+  }
+  return String(value).slice(0, 10);
+}
+
+async function importFile(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    const data = await file.arrayBuffer();
+    const workbook = XLSX.read(data, { cellDates: true });
+    const sheetName = workbook.SheetNames.find((name) => headerKey(name) === "investimentos") || workbook.SheetNames[0];
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: "", raw: true });
+    const imported = parseSheetRows(rows);
+    if (!imported.length) throw new Error("Não encontrei posições com ativo e quantidade nesta planilha.");
+    const shouldReplace = holdings.length === 0 || window.confirm(`Foram encontrados ${imported.length} ativos. OK substitui a carteira atual; Cancelar adiciona à carteira existente.`);
+    holdings = shouldReplace ? imported : [...holdings, ...imported];
+    saveHoldings();
+    selectedFilter = "Todos";
+    render();
+    showToast(`${imported.length} ativos importados. A planilha foi lida localmente.`);
+  } catch (error) {
+    showToast(error.message || "Não foi possível ler essa planilha.", true);
+  } finally {
+    event.target.value = "";
+  }
+}
+
+async function refreshQuotes() {
+  const candidates = holdings.filter((item) => ["Ação", "FII", "BDR"].includes(normalizedType(item.type)) && /^[A-Z0-9.\-^]{1,16}$/.test(item.symbol.replace(/^BVMF:/, "")));
+  if (!candidates.length) {
+    quoteStatus = "Ainda não há ações ou FIIs brasileiros para atualizar automaticamente. Preços de outros mercados podem ser preenchidos manualmente.";
+    render();
+    return;
+  }
+  quoteStatus = "Buscando cotações da B3…";
+  render();
+  try {
+    const tickers = [...new Set(candidates.map((item) => item.symbol.replace(/^BVMF:/, "")))];
+    const response = await fetch(`/.netlify/functions/quotes?tickers=${encodeURIComponent(tickers.join(","))}`);
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "Falha na consulta.");
+    const quotes = new Map((payload.results || []).map((quote) => [quote.symbol.toUpperCase(), quote]));
+    let changed = 0;
+    holdings = holdings.map((item) => {
+      const quote = quotes.get(item.symbol.replace(/^BVMF:/, "").toUpperCase());
+      if (!quote || quote.currency !== "BRL") return item;
+      changed += 1;
+      return { ...item, price: quote.price, quoteUpdatedAt: quote.updatedAt };
+    });
+    saveHoldings();
+    if (changed > 0) {
+      const history = loadHistory();
+      history.push({ at: new Date().toISOString(), value: getMetrics().currentValue });
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(-90)));
+    }
+    localStorage.setItem(`${STORAGE_KEY}-updated`, new Date().toISOString());
+    quoteStatus = changed ? `${changed} cotações atualizadas. Outros ativos podem precisar de preço manual.` : "A provedora não retornou cotações para os ativos selecionados. Confira os tickers ou atualize os preços manualmente.";
+  } catch (error) {
+    quoteStatus = error.message || "Não foi possível atualizar os preços agora.";
+  }
+  render();
+}
+
+function showToast(message, isError = false) {
+  const toast = document.querySelector(".toast");
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.toggle("error", isError);
+  toast.classList.add("show");
+  window.setTimeout(() => toast.classList.remove("show"), 3400);
+}
+
+render();
